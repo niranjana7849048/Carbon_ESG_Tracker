@@ -1,0 +1,7 @@
+sql.server=localhost
+sql.port=1433
+sql.database=CarbonESG
+sql.username=sa
+sql.password=ReplaceWithYourLocalPassword
+mongodb.uri=mongodb://localhost:27017
+mongodb.database=carbon_esg_activity
