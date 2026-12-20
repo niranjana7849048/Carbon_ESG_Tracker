@@ -35,7 +35,7 @@ CREATE TABLE ActivityRecord (
     activity_record_id INT IDENTITY(1,1) PRIMARY KEY,
     facility_id INT NOT NULL,
     activity_type_id INT NOT NULL,
-    activity_year INT NOT NULL,
+    activity_date DATE NOT NULL,
     quantity DECIMAL(18,6) NOT NULL,
     co2e DECIMAL(18,6) NOT NULL,
     status NVARCHAR(20) NOT NULL CONSTRAINT CK_Activity_Status CHECK(status IN ('Draft','Submitted','Verified')),

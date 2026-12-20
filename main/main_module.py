@@ -1,3 +1,4 @@
+from datetime import date, datetime, time, timezone
 from decimal import Decimal, InvalidOperation
 
 from dao.carbon_esg_service_impl import CarbonESGServiceImpl
@@ -47,6 +48,14 @@ class MainModule:
             raise ValidationException("Value cannot be empty.")
         return value
 
+    @staticmethod
+    def _read_date(prompt):
+        value = MainModule._read_text(prompt)
+        try:
+            return date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValidationException("Enter a date in YYYY-MM-DD format.") from exc
+
     def _add_facility(self):
         facility = Facility(
             name=self._read_text("Facility name: "),
@@ -70,14 +79,21 @@ class MainModule:
         print("Emission factor ID:", self._service.add_emission_factor(emission_factor))
 
     def _log_activity(self):
+        activity_date = self._read_date("Activity date (YYYY-MM-DD): ")
         record = ActivityRecord(
             facility_id=self._read_int("Facility ID: "),
             activity_type_id=self._read_int("Activity type ID: "),
-            activity_year=self._read_int("Activity year: "),
+            activity_date=activity_date,
             quantity=self._read_decimal("Quantity: "),
             submitted_by=self._read_text("Submitted by: "))
         print("Activity record ID:", self._service.log_activity(record))
         print("Calculated CO2e:", record.co2e)
+
+    def _submit_activity(self):
+        record_id = self._read_int("Activity record ID: ")
+        submitter = self._read_text("Submitted by: ")
+        self._service.submit_activity(record_id, submitter)
+        print("Activity record submitted for verification.")
 
     def _add_target(self):
         target = ReductionTarget(
@@ -120,13 +136,22 @@ class MainModule:
             print(" | ".join(str(value) for value in row))
 
     def _show_activity_log(self):
-        record_id = self._read_int("Record ID to find (or 0 for all): ")
-        if record_id:
+        print("1. Find by record ID")
+        print("2. Find by date range")
+        search_type = input("Choose a search: ").strip()
+        if search_type == "1":
+            record_id = self._read_int("Record ID: ")
             documents = self._activity_log.find_by_record_id(record_id)
-        else:
+        elif search_type == "2":
+            start_date = self._read_date("Start date (YYYY-MM-DD): ")
+            end_date = self._read_date("End date (YYYY-MM-DD): ")
+            if start_date > end_date:
+                raise ValidationException("Start date must not be after end date.")
             documents = self._activity_log.find_by_date_range(
-                __import__("datetime").datetime(2000, 1, 1),
-                __import__("datetime").datetime.now())
+                datetime.combine(start_date, time.min, tzinfo=timezone.utc),
+                datetime.combine(end_date, time.max, tzinfo=timezone.utc))
+        else:
+            raise ValidationException("Choose 1 or 2 for the activity log search.")
         for document in documents:
             print(document)
         print("Counts by operation:")
@@ -140,13 +165,14 @@ class MainModule:
             print("2. Add activity type")
             print("3. Add emission factor")
             print("4. Log activity")
-            print("5. Add reduction target")
-            print("6. Add initiative")
-            print("7. Verify activity")
-            print("8. R1 Emissions per facility per quarter")
-            print("9. R2 Progress against targets")
-            print("10. R3 Five biggest emission sources")
-            print("11. Activity log")
+            print("5. Submit activity for verification")
+            print("6. Add reduction target")
+            print("7. Add initiative")
+            print("8. Verify activity")
+            print("9. R1 Emissions per facility per quarter")
+            print("10. R2 Progress against targets")
+            print("11. R3 Five biggest emission sources")
+            print("12. Activity log")
             print("0. Exit")
             try:
                 choice = input("Choose an option: ").strip()
@@ -155,13 +181,14 @@ class MainModule:
                 elif choice == "2": self._add_activity_type()
                 elif choice == "3": self._add_emission_factor()
                 elif choice == "4": self._log_activity()
-                elif choice == "5": self._add_target()
-                elif choice == "6": self._add_initiative()
-                elif choice == "7": self._verify_activity()
-                elif choice == "8": self._show_report("R1", self._service.get_report_r1())
-                elif choice == "9": self._show_report("R2", self._service.get_report_r2())
-                elif choice == "10": self._show_report("R3", self._service.get_report_r3())
-                elif choice == "11": self._show_activity_log()
+                elif choice == "5": self._submit_activity()
+                elif choice == "6": self._add_target()
+                elif choice == "7": self._add_initiative()
+                elif choice == "8": self._verify_activity()
+                elif choice == "9": self._show_report("R1", self._service.get_report_r1())
+                elif choice == "10": self._show_report("R2", self._service.get_report_r2())
+                elif choice == "11": self._show_report("R3", self._service.get_report_r3())
+                elif choice == "12": self._show_activity_log()
                 else: print("Invalid menu option.")
             except CarbonESGException as exc:
                 print("Application error:", exc)

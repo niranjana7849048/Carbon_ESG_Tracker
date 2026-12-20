@@ -3,7 +3,10 @@ GO
 
 CREATE OR ALTER VIEW VerifiedActivityView AS
 SELECT ar.activity_record_id, ar.facility_id, f.name AS facility_name,
-       ar.activity_type_id, at.name AS activity_type_name, ar.activity_year,
+       ar.activity_type_id, at.name AS activity_type_name,
+       YEAR(ar.activity_date) AS activity_year,
+       DATEPART(QUARTER, ar.activity_date) AS activity_quarter,
+       ar.activity_date,
        ar.quantity, ar.co2e, ar.status
 FROM ActivityRecord ar
 JOIN Facility f ON f.facility_id = ar.facility_id
@@ -12,14 +15,10 @@ WHERE ar.status = 'Verified';
 GO
 
 -- R1: Emissions per facility per quarter
-SELECT facility_name,
-       activity_year,
-       ((DATEPART(MONTH, submitted_date) - 1) / 3 + 1) AS quarter,
-       SUM(co2e) AS total_co2e
-FROM VerifiedActivityView v
-JOIN ActivityRecord ar ON ar.activity_record_id = v.activity_record_id
-GROUP BY facility_name, activity_year, ((DATEPART(MONTH, submitted_date) - 1) / 3 + 1)
-ORDER BY activity_year, facility_name, quarter;
+SELECT facility_name, activity_year, activity_quarter, SUM(co2e) AS total_co2e
+FROM VerifiedActivityView
+GROUP BY facility_name, activity_year, activity_quarter
+ORDER BY activity_year, facility_name, activity_quarter;
 
 -- R2: Progress against each target
 SELECT rt.target_id, f.name AS facility_name, rt.baseline_year, rt.target_year,

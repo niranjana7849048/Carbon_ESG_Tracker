@@ -10,6 +10,8 @@ class CarbonESGService(ABC):
     @abstractmethod
     def log_activity(self, activity_record): pass
     @abstractmethod
+    def submit_activity(self, activity_record_id, submitter): pass
+    @abstractmethod
     def add_target(self, target): pass
     @abstractmethod
     def add_initiative(self, initiative, facility_ids): pass

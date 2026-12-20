@@ -1,8 +1,10 @@
 from decimal import Decimal
+from datetime import date
 from dao.carbon_esg_service import CarbonESGService
 from dao.activity_log_dao import ActivityLogDAO
 from exception.exceptions import (EmissionFactorException, TargetException,
-                                  VerificationException, RecordNotFoundException)
+                                  VerificationException, RecordNotFoundException,
+                                  ValidationException)
 from util.db_connection import DBConnection
 
 class CarbonESGServiceImpl(CarbonESGService):
@@ -17,7 +19,7 @@ class CarbonESGServiceImpl(CarbonESGService):
         return quantity * factor
 
     def __init__(self, activity_log=None):
-        self._activity_log = activity_log or ActivityLogDAO()
+        self._activity_log = activity_log if activity_log is not None else ActivityLogDAO()
 
     def _cursor(self):
         return self.connection.get_connection().cursor()
@@ -90,34 +92,76 @@ class CarbonESGServiceImpl(CarbonESGService):
     def log_activity(self, activity_record):
         cursor = self._cursor()
         try:
+            activity_date = activity_record.activity_date
+            if activity_date is None:
+                if activity_record.activity_year is None:
+                    raise ValidationException("Activity date is required.")
+                activity_date = date(activity_record.activity_year, 1, 1)
+            if isinstance(activity_date, str):
+                activity_date = date.fromisoformat(activity_date)
+            if not isinstance(activity_date, date):
+                raise ValidationException("Activity date must be a valid date.")
+            activity_year = activity_date.year
             cursor.execute(
                 "SELECT factor_value FROM EmissionFactor "
                 "WHERE activity_type_id = ? AND factor_year = ?",
-                (activity_record.activity_type_id, activity_record.activity_year))
+                (activity_record.activity_type_id, activity_year))
             factor_row = cursor.fetchone()
             if factor_row is None:
-                raise EmissionFactorException("No emission factor exists for this activity year.")
+                raise EmissionFactorException(
+                    f"No emission factor exists for activity type "
+                    f"{activity_record.activity_type_id} in {activity_year}.")
 
             quantity = activity_record.quantity
-            if isinstance(quantity, float):
-                quantity = Decimal(str(quantity))
-            co2e = quantity * Decimal(str(factor_row[0]))
+            factor = Decimal(str(factor_row[0]))
+            co2e = self.calculate_co2e(quantity, factor)
             cursor.execute(
-                "INSERT INTO ActivityRecord(facility_id, activity_type_id, activity_year, quantity, co2e, status, submitted_by) "
+                "INSERT INTO ActivityRecord(facility_id, activity_type_id, activity_date, quantity, co2e, status, submitted_by) "
                 "OUTPUT INSERTED.activity_record_id "
                 "VALUES(?, ?, ?, ?, ?, 'Draft', ?)",
                 (activity_record.facility_id, activity_record.activity_type_id,
-                 activity_record.activity_year, str(quantity), str(co2e),
+                 activity_date, str(quantity), str(co2e),
                  activity_record.submitted_by))
             row = cursor.fetchone()
             self.connection.get_connection().commit()
             activity_record.activity_record_id = row[0]
             activity_record.status = "Draft"
+            activity_record.activity_date = activity_date
             activity_record.co2e = co2e
             self._activity_log.insert("LOG_ACTIVITY", row[0], activity_record.submitted_by,
                                       {"quantity": str(quantity), "co2e": str(co2e),
-                                       "activity_year": activity_record.activity_year})
+                                       "activity_date": activity_date.isoformat()})
             return row[0]
+        except Exception:
+            self.connection.get_connection().rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def submit_activity(self, activity_record_id, submitter):
+        cursor = self._cursor()
+        try:
+            cursor.execute(
+                "SELECT submitted_by, status FROM ActivityRecord "
+                "WHERE activity_record_id = ?",
+                (activity_record_id,))
+            row = cursor.fetchone()
+            if row is None:
+                raise RecordNotFoundException("Activity record was not found.")
+            if row[0] != submitter:
+                raise VerificationException("Only the submitting person can submit this record.")
+            if row[1] != "Draft":
+                raise VerificationException("Only Draft records can be submitted.")
+            cursor.execute(
+                "UPDATE ActivityRecord SET status = 'Submitted' "
+                "WHERE activity_record_id = ? AND status = 'Draft'",
+                (activity_record_id,))
+            if cursor.rowcount != 1:
+                raise VerificationException("The activity record changed before it could be submitted.")
+            self.connection.get_connection().commit()
+            self._activity_log.insert(
+                "SUBMIT_ACTIVITY", activity_record_id, submitter,
+                {"previous_status": "Draft", "new_status": "Submitted"})
         except Exception:
             self.connection.get_connection().rollback()
             raise
@@ -184,12 +228,15 @@ class CarbonESGServiceImpl(CarbonESGService):
                 raise RecordNotFoundException("Activity record was not found.")
             if row[0] == verifier:
                 raise VerificationException("The submitting person cannot verify their own record.")
-            if row[1] == "Draft":
-                raise VerificationException("A Draft record must be Submitted before verification.")
+            if row[1] != "Submitted":
+                raise VerificationException("Only Submitted records can be verified.")
             cursor.execute(
                 "UPDATE ActivityRecord SET status = 'Verified', verified_by = ?, "
-                "verified_date = SYSUTCDATETIME() WHERE activity_record_id = ?",
+                "verified_date = SYSUTCDATETIME() "
+                "WHERE activity_record_id = ? AND status = 'Submitted'",
                 (verifier, activity_record_id))
+            if cursor.rowcount != 1:
+                raise VerificationException("The activity record changed before it could be verified.")
             self.connection.get_connection().commit()
             self._activity_log.insert("VERIFY_ACTIVITY", activity_record_id, verifier,
                                       {"previous_status": row[1], "new_status": "Verified"})
@@ -203,13 +250,12 @@ class CarbonESGServiceImpl(CarbonESGService):
         cursor = self._cursor()
         try:
             cursor.execute(
-                "SELECT facility_name, activity_year, quarter, SUM(co2e) "
-                "FROM (SELECT f.name facility_name, ar.activity_year, "
-                "((DATEPART(MONTH, ar.submitted_date)-1)/3+1) quarter, ar.co2e "
-                "FROM ActivityRecord ar JOIN Facility f ON f.facility_id=ar.facility_id "
-                "WHERE ar.status='Verified') q "
-                "GROUP BY facility_name, activity_year, quarter "
-                "ORDER BY activity_year, facility_name, quarter")
+                "SELECT f.name AS facility_name, YEAR(ar.activity_date) AS activity_year, "
+                "DATEPART(QUARTER, ar.activity_date) AS activity_quarter, SUM(ar.co2e) AS total_co2e "
+                "FROM ActivityRecord ar JOIN Facility f ON f.facility_id = ar.facility_id "
+                "WHERE ar.status = 'Verified' "
+                "GROUP BY f.name, YEAR(ar.activity_date), DATEPART(QUARTER, ar.activity_date) "
+                "ORDER BY activity_year, facility_name, activity_quarter")
             return cursor.fetchall()
         finally:
             cursor.close()
@@ -222,7 +268,7 @@ class CarbonESGServiceImpl(CarbonESGService):
                 "rt.baseline_co2e, rt.target_co2e, COALESCE(SUM(ar.co2e),0) "
                 "FROM ReductionTarget rt JOIN Facility f ON f.facility_id=rt.facility_id "
                 "LEFT JOIN ActivityRecord ar ON ar.facility_id=rt.facility_id "
-                "AND ar.status='Verified' AND ar.activity_year BETWEEN rt.baseline_year AND rt.target_year "
+                "AND ar.status='Verified' AND YEAR(ar.activity_date) BETWEEN rt.baseline_year AND rt.target_year "
                 "GROUP BY rt.target_id, f.name, rt.baseline_year, rt.target_year, rt.baseline_co2e, rt.target_co2e "
                 "ORDER BY rt.target_id")
             return cursor.fetchall()

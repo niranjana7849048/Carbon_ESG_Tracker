@@ -17,7 +17,7 @@ This Python 3.13 console application implements the complete Carbon Footprint an
 
 - SQL Server is available on `localhost:1433`, database `CarbonESG`.
 - MongoDB is available on `mongodb://localhost:27017`, database `carbon_esg_activity`.
-- Credentials and database settings are placeholders in `db.properties` and must be replaced locally.
+- Credentials and database settings are local-only in `db.properties`; use the example file as a template.
 - The SQL scripts create and seed data in a separate `CarbonESG` database.
 - `Decimal` is used for quantities, factors, emissions and target values.
 - Reports include only records in `Verified` status.
@@ -28,32 +28,47 @@ This Python 3.13 console application implements the complete Carbon Footprint an
 ### Option 1: Docker
 
 ```powershell
-docker compose up -d
-python -m pip install -r requirements.txt
+# Set a strong local-only password (use the same value in db.properties).
+$env:MSSQL_SA_PASSWORD = "Choose-A-Strong-Local-Password!"
+# If MongoDB is already running on localhost:27017, start only SQL Server:
+docker compose up -d sqlserver
+# Otherwise use: docker compose up -d
+if (-not (Test-Path db.properties)) { Copy-Item db.properties.example db.properties }
+py -3.13 -m pip install -r requirements.txt
 ```
 
-Copy `db.properties.example` to `db.properties` and edit the local SQL Server password or host. The local `db.properties` is ignored by Git.
+Edit `db.properties` and set `sql.password` to the same value used for `MSSQL_SA_PASSWORD`. The local settings file is ignored by Git. Install the Microsoft ODBC Driver 18 for SQL Server on Windows if it is not already present.
 
-Create the database objects in this order with SQL Server Management Studio or `sqlcmd`:
+Connect to `localhost,1433` in SQL Server Management Studio using SQL authentication (`sa` and your local password). Run the database scripts in this order:
 
 1. `sql/01_create_tables.sql`
 2. `sql/02_sample_data.sql`
 3. `sql/03_reports.sql`
 4. `sql/04_transaction.sql`
 
+Run the scripts once against a fresh database. They create the schema and sample records.
+
 ### Run
 
 ```powershell
-python run_app.py
+py -3.13 run_app.py
 ```
+
+For an end-to-end lifecycle check in the console:
+
+1. Choose **4** to log an activity with a calendar date, facility/type IDs, quantity and submitter.
+2. Choose **5** and enter that activity ID and the same submitter to submit it.
+3. Choose **8** and verify with a different person's name.
+4. Choose **9** to see verified facility emissions grouped by the activity date's year and quarter.
+5. Choose **12** to search the MongoDB activity log by record ID or date range and view operation counts.
 
 ## Tests
 
 ```powershell
-python -m pytest
+py -3.13 -m pytest -q
 ```
 
-The suite contains 19 tests for entity state, BR1-BR4 scenarios, lifecycle, calculation, reports, exceptions and validation.
+The suite contains 27 tests. Service-level tests exercise factor-year selection, log/submit/verify transitions, business-rule failures, SQL report criteria and input validation without needing database services.
 
 ## MongoDB Activity Log
 

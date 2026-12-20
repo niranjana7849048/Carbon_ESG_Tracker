@@ -26,7 +26,7 @@ erDiagram
         int activity_record_id PK
         int facility_id FK
         int activity_type_id FK
-        int activity_year
+        date activity_date
         decimal quantity
         decimal co2e
         nvarchar status
