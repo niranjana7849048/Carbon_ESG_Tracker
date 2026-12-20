@@ -35,7 +35,7 @@ INSERT INTO ActivityRecord(facility_id, activity_type_id, activity_date, quantit
 (4,1,'2024-03-19',35000,13.650000,N'Verified',N'analyst2'),
 (5,2,'2024-11-07',18000,34.200000,N'Draft',N'analyst3'),
 (3,2,'2024-12-18',22000,41.800000,N'Verified',N'analyst1'),
-(1,5,'2024-01-30',1200,2.520000,N'Submitted',N'analyst2'),
+(1,5,'2024-01-30',1200,2.520000,N'Verified',N'analyst2'),
 (2,4,'2024-06-11',30000,4.500000,N'Verified',N'analyst1'),
 (4,3,'2024-04-05',5000,13.400000,N'Verified',N'analyst3'),
 (5,4,'2024-08-30',40000,6.000000,N'Submitted',N'analyst2');
